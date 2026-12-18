@@ -22,8 +22,8 @@ function required<T>(value: T | undefined): T {
 }
 
 describe("ZenmuxPlugin", () => {
-  test("is registered so legacy referer headers can be applied", () => {
-    expect(ProviderPlugins.map((item) => item.id)).toContain("opencode.provider.zenmux")
+  test("is not built in, since it is a hosted provider", () => {
+    expect(ProviderPlugins.map((item) => item.id)).not.toContain("opencode.provider.zenmux")
   })
 
   it.effect("applies the exact legacy Zenmux headers", () =>

@@ -4,11 +4,11 @@ import { Environment } from "@opencode/core/environment/index"
 import { Model } from "@opencode/core/model"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHost } from "@opencode/core/plugin/host"
-import { OllamaPlugin, make } from "@opencode/core/plugin/provider/ollama"
+import { OllamaPlugin, make, origin } from "@opencode/core/plugin/provider/ollama"
 import { ProviderPlugins } from "@opencode/core/plugin/provider"
 import { Provider } from "@opencode/core/provider"
 import { Document, Event, Info } from "@opencode/schema/config"
-import { describe, expect } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { Duration, Effect, Layer, Schema } from "effect"
 import { eventually } from "../lib/eventually"
 import { testEffect } from "../lib/effect"
@@ -22,6 +22,25 @@ const addPlugin = Effect.fn(function* (origin: string, interval: Duration.Input 
   const plugin = yield* Plugin.Service
   const host = yield* PluginHost.make(plugin, "test")
   yield* make(origin, interval).effect(host)
+})
+
+describe("Ollama OLLAMA_HOST", () => {
+  test.each([
+    [undefined, undefined],
+    ["", undefined],
+    ["gpu-box", "http://gpu-box:11434"],
+    ["gpu-box:9000", "http://gpu-box:9000"],
+    ["10.0.0.5", "http://10.0.0.5:11434"],
+    ["0.0.0.0", "http://127.0.0.1:11434"],
+    ["0.0.0.0:11435", "http://127.0.0.1:11435"],
+    ["http://gpu-box", "http://gpu-box:80"],
+    ["https://ollama.lan", "https://ollama.lan:443"],
+    ["https://ollama.lan:8443/ollama", "https://ollama.lan:8443/ollama"],
+    ["[::1]:11434", "http://[::1]:11434"],
+    ["::1", "http://[::1]:11434"],
+  ])("reads %p as %p", (value, expected) => {
+    expect(origin(value)).toBe(expected)
+  })
 })
 
 describe("OllamaPlugin", () => {

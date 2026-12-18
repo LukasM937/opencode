@@ -1073,7 +1073,8 @@ export const layer = (options?: Options) =>
       )
 
       const source = options?.url || defaultSource
-      const fetch = options?.fetch ?? true
+      // The bundled snapshot is the catalog unless the embedder opts in, so nothing is fetched by default.
+      const fetch = options?.fetch ?? false
       const background = fetch && !process.argv.includes("--get-yargs-completions")
       const scope = yield* Effect.scope
       const useKV = !options?.file

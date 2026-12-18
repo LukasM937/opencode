@@ -213,8 +213,8 @@ describe("PortkeyPlugin", () => {
     ),
   )
 
-  it.effect("is registered", () =>
-    Effect.sync(() => expect(ProviderPlugins.map((item) => item.id)).toContain("opencode.provider.portkey")),
+  it.effect("is not built in, since it is a hosted provider", () =>
+    Effect.sync(() => expect(ProviderPlugins.map((item) => item.id)).not.toContain("opencode.provider.portkey")),
   )
 
   it.effect("offers a key method with an optional gateway URL", () =>

@@ -79,8 +79,8 @@ const status = Effect.fn(function* (attempt: Integration.Attempt) {
 })
 
 describe("DigitalOceanPlugin", () => {
-  test("is registered alongside the other provider plugins", () => {
-    expect(ProviderPlugins.map((item) => item.id)).toContain("opencode.provider.digitalocean")
+  test("is not built in, since it is a hosted provider", () => {
+    expect(ProviderPlugins.map((item) => item.id)).not.toContain("opencode.provider.digitalocean")
   })
 
   it.effect("registers browser OAuth alongside generic key and environment methods", () =>

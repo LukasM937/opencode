@@ -1,7 +1,7 @@
 import path from "path"
 import { describe, expect } from "bun:test"
 import { Money } from "@opencode/schema/money"
-import { Context, Effect, Exit, Layer, Scope } from "effect"
+import { Context, Effect, Exit, Layer, Schema, Scope } from "effect"
 import { TestClock } from "effect/testing"
 import { Integration } from "@opencode/core/integration"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
@@ -11,7 +11,9 @@ import { Flag } from "@opencode/core/flag"
 import { Location } from "@opencode/core/location"
 import { Model } from "@opencode/core/model"
 import { ModelsDev } from "@opencode/core/models-dev"
-import { ModelsDevPlugin } from "@opencode/core/plugin/models-dev"
+import { make, ModelsDevPlugin } from "@opencode/core/plugin/models-dev"
+import { Config } from "@opencode/core/config"
+import { Document, Event, Info } from "@opencode/schema/config"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { ProviderPlugins } from "@opencode/core/plugin/provider"
@@ -19,6 +21,7 @@ import { Provider } from "@opencode/core/provider"
 import { AbsolutePath } from "@opencode/core/schema"
 import { withEnv } from "../fixture/env"
 import { location } from "../fixture/location"
+import { eventually } from "../lib/eventually"
 import { testEffect } from "../lib/effect"
 import { providerHost, host, integrationHost } from "./host"
 import { PluginTestLayer } from "./fixture"
@@ -31,6 +34,8 @@ const layer = AppNodeBuilder.build(LayerNode.group([Provider.node, Model.node, I
   Location.node.replace(locationLayer),
 ])
 const it = testEffect(Layer.merge(layer, Flag.testLayer()))
+// Lists the whole catalog, so these tests exercise catalog projection without naming each provider in config.
+const catalog = make({ offer: "all" })
 const real = testEffect(PluginTestLayer)
 const isolated = testEffect(Layer.empty)
 const models = (file: string) =>
@@ -125,13 +130,33 @@ const richSnapshot = (name = "Acme") => {
 }
 
 describe("ModelsDevPlugin", () => {
+  isolated.effect("lists only the catalog providers config names", () =>
+    Effect.gen(function* () {
+      const providerID = Provider.ID.make("acme")
+      const source = yield* ModelsDev.Service
+      const location = yield* owner
+      yield* ModelsDevPlugin.effect(location.host).pipe(
+        Effect.provideService(ModelsDev.Service, source),
+        Effect.provideContext(location.context),
+      )
+      expect(yield* location.providers.get(providerID)).toBeUndefined()
+
+      const config = Context.get(location.context, Config.Test)
+      yield* config.setEntries([
+        new Document({ type: "document", info: Schema.decodeUnknownSync(Info)({ providers: { acme: {} } }) }),
+      ])
+      yield* location.bus.publish(Event.Updated, {})
+      yield* eventually(location.providers.get(providerID), (provider) => provider !== undefined)
+    }).pipe(Effect.provide(models(path.join(import.meta.dir, "fixtures", "models-dev.json")))),
+  )
+
   isolated.effect("uses the recommended API and its variants", () =>
     Effect.gen(function* () {
       const providerID = Provider.ID.make("acme")
       const modelID = Model.ID.make("acme-1")
       const source = yield* ModelsDev.Service
       const location = yield* owner
-      yield* ModelsDevPlugin.effect(location.host).pipe(
+      yield* catalog.effect(location.host).pipe(
         Effect.provideService(ModelsDev.Service, source),
         Effect.provideContext(location.context),
       )
@@ -154,7 +179,7 @@ describe("ModelsDevPlugin", () => {
       const first = yield* owner
       const second = yield* owner
       for (const each of [first, second]) {
-        yield* ModelsDevPlugin.effect(each.host).pipe(
+        yield* catalog.effect(each.host).pipe(
           Effect.provideService(ModelsDev.Service, source),
           Effect.provideContext(each.context),
         )
@@ -292,7 +317,7 @@ describe("ModelsDevPlugin", () => {
       const first = yield* owner
       const second = yield* owner
       for (const each of [first, second])
-        yield* ModelsDevPlugin.effect(each.host).pipe(
+        yield* catalog.effect(each.host).pipe(
           Effect.provideService(ModelsDev.Service, source),
           Effect.provideContext(each.context),
         )
@@ -331,7 +356,7 @@ describe("ModelsDevPlugin", () => {
           }),
         refresh: () => Effect.void,
       })
-      yield* ModelsDevPlugin.effect(location.host).pipe(
+      yield* catalog.effect(location.host).pipe(
         Effect.provideService(ModelsDev.Service, source),
         Effect.provideContext(location.context),
       )
@@ -381,7 +406,7 @@ describe("ModelsDevPlugin", () => {
         refresh: () => Effect.void,
       })
       const pluginHost = yield* PluginHost.make(plugins, "test")
-      yield* ModelsDevPlugin.effect(pluginHost).pipe(Effect.provideService(ModelsDev.Service, modelsDev))
+      yield* catalog.effect(pluginHost).pipe(Effect.provideService(ModelsDev.Service, modelsDev))
       yield* activate(providers)
 
       const scope = yield* Scope.make()
@@ -440,7 +465,7 @@ describe("ModelsDevPlugin", () => {
       ] satisfies readonly ModelsDev.Snapshot[]
       const pristine = JSON.stringify(snapshot)
       // The plugin receives the same snapshot instance every Location shares.
-      yield* ModelsDevPlugin.effect(
+      yield* catalog.effect(
         host({
           provider: providerHost(providers),
           integration: integrationHost(integrations),
@@ -591,7 +616,7 @@ describe("ModelsDevPlugin", () => {
         refresh: () => Effect.void,
       })
 
-      yield* ModelsDevPlugin.effect(
+      yield* catalog.effect(
         host({
           provider: providerHost(providers),
           integration: integrationHost(integrations),
@@ -705,7 +730,7 @@ describe("ModelsDevPlugin", () => {
         },
       ] satisfies readonly ModelsDev.Snapshot[]
 
-      yield* ModelsDevPlugin.effect(
+      yield* catalog.effect(
         host({
           provider: providerHost(providers),
           integration: integrationHost(integrations),
@@ -763,7 +788,7 @@ describe("ModelsDevPlugin", () => {
         })),
       } satisfies ModelsDev.Snapshot
 
-      yield* ModelsDevPlugin.effect(
+      yield* catalog.effect(
         host({
           provider: providerHost(providers),
           integration: integrationHost(integrations),
@@ -793,7 +818,7 @@ describe("ModelsDevPlugin", () => {
     Effect.gen(function* () {
       const integrations = yield* Integration.Service
       const providers = yield* Provider.Service
-      yield* ModelsDevPlugin.effect(
+      yield* catalog.effect(
         host({
           provider: providerHost(providers),
           integration: integrationHost(integrations),
@@ -830,7 +855,7 @@ describe("ModelsDevPlugin", () => {
           const modelState = yield* Model.Service
           const providerID = Provider.ID.make("acme")
           const modelID = Model.ID.make("gpt-5.4")
-          yield* ModelsDevPlugin.effect(
+          yield* catalog.effect(
             host({
               provider: providerHost(providers),
               integration: integrationHost(integrations),
@@ -918,7 +943,7 @@ describe("ModelsDevPlugin", () => {
           },
         ],
       } satisfies ModelsDev.Snapshot
-      yield* ModelsDevPlugin.effect(
+      yield* catalog.effect(
         host({
           provider: providerHost(providers),
           integration: integrationHost(integrations),
@@ -965,7 +990,7 @@ describe("ModelsDevPlugin", () => {
         models: [],
       })) satisfies readonly ModelsDev.Snapshot[]
 
-      yield* ModelsDevPlugin.effect(
+      yield* catalog.effect(
         host({
           provider: providerHost(providers),
           integration: integrationHost(integrations),
@@ -1001,7 +1026,7 @@ describe("ModelsDevPlugin", () => {
       const integrations = yield* Integration.Service
       const providers = yield* Provider.Service
 
-      yield* ModelsDevPlugin.effect(
+      yield* catalog.effect(
         host({
           provider: providerHost(providers),
           integration: integrationHost(integrations),
@@ -1055,7 +1080,7 @@ describe("ModelsDevPlugin", () => {
       const providers = yield* Provider.Service
       const modelState = yield* Model.Service
       const integrations = yield* Integration.Service
-      yield* ModelsDevPlugin.effect(
+      yield* catalog.effect(
         host({
           provider: providerHost(providers),
           integration: integrationHost(integrations),

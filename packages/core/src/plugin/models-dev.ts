@@ -1,8 +1,11 @@
 import { define } from "@opencode/plugin/effect/plugin"
+import type { Document, Entry } from "@opencode/schema/config"
 import { Integration } from "@opencode/schema/integration"
 import { Provider } from "@opencode/schema/provider"
 import { Effect, Stream } from "effect"
 import { Bus } from "../bus.js"
+import { Config } from "../config.js"
+import { ConfigEntryObserver } from "../config/plugin/entry-observer.js"
 import { Flag } from "../flag.js"
 import { Model } from "../model.js"
 import { ModelsDev } from "../models-dev.js"
@@ -31,66 +34,98 @@ const BEDROCK_PROFILE_ONLY_IDS = [
   "writer.palmyra-x5-v1:0",
 ]
 
-export const ModelsDevPlugin = define({
-  id: "opencode.models.dev",
-  effect: Effect.fn(function* (ctx) {
-    const modelsDev = yield* ModelsDev.Service
-    const bus = yield* Bus.Service
-    const flags = yield* Flag.Service
-    const get = Effect.suspend(() =>
-      modelsDev.get(flags.current().model_speeds.enabled, flags.current().model_promotions.enabled),
-    )
-    // Filtering and definition indexes are shared across Locations. Only Model materialization
-    // makes mutable copies, after provider configuration and access have been resolved.
-    const loaded = { data: snapshots(yield* get) }
-    yield* ctx.integration.transform((integrations) => {
-      for (const provider of loaded.data) {
-        if (provider.environment.length === 0) continue
-        const integrationID = provider.info.id
-        integrations.update(integrationID, (integration) => (integration.name = provider.info.name))
-        integrations.method.update({
-          integrationID,
-          method: { type: "key" },
-        })
-        integrations.method.update({
-          integrationID,
-          method: {
-            type: "env",
-            // Every listed variable is treated as a key; plugins override providers that also list setup values.
-            names: [...provider.environment],
-          },
-        })
+/**
+ * `offer: "configured"` lists only the catalog providers a config document names. Catalog providers are hosted
+ * services, so a fresh install lists local providers alone; naming one (for example `providers: { anthropic: {} }`)
+ * adds it. `"all"` lists the whole catalog.
+ */
+export const make = (options: { readonly offer: "configured" | "all" }) =>
+  define({
+    id: "opencode.models.dev",
+    effect: Effect.fn(function* (ctx) {
+      const modelsDev = yield* ModelsDev.Service
+      const bus = yield* Bus.Service
+      const flags = yield* Flag.Service
+      const get = Effect.suspend(() =>
+        modelsDev.get(flags.current().model_speeds.enabled, flags.current().model_promotions.enabled),
+      )
+      // Filtering and definition indexes are shared across Locations. Only Model materialization
+      // makes mutable copies, after provider configuration and access have been resolved.
+      const loaded = { data: snapshots(yield* get) }
+      const configService = yield* Config.Service
+      const config = yield* ConfigEntryObserver.observe(
+        configService,
+        ctx.event,
+        ctx.integration.reload().pipe(Effect.andThen(ctx.provider.reload())),
+        configuredIDs,
+      )
+      yield* ctx.integration.transform((integrations) => {
+        const offered = offers(options.offer, config.entries)
+        for (const provider of loaded.data) {
+          if (!offered(provider.info.id) || provider.environment.length === 0) continue
+          const integrationID = provider.info.id
+          integrations.update(integrationID, (integration) => (integration.name = provider.info.name))
+          integrations.method.update({
+            integrationID,
+            method: { type: "key" },
+          })
+          integrations.method.update({
+            integrationID,
+            method: {
+              type: "env",
+              // Every listed variable is treated as a key; plugins override providers that also list setup values.
+              names: [...provider.environment],
+            },
+          })
+        }
+      })
+      yield* ctx.provider.transform((providers) => {
+        const offered = offers(options.offer, config.entries)
+        for (const provider of loaded.data) {
+          if (!offered(provider.info.id)) continue
+          providers.add({
+            info: { ...provider.info, integrationID: Integration.ID.make(provider.info.id) },
+            models: provider.models,
+          })
+        }
+      })
+      const apply = (data: readonly ModelsDev.Snapshot[]) => {
+        const latest = snapshots(data)
+        if (latest === loaded.data) return Effect.void
+        loaded.data = latest
+        return ctx.integration.reload().pipe(Effect.andThen(ctx.provider.reload()))
       }
-    })
-    yield* ctx.provider.transform((providers) => {
-      for (const provider of loaded.data) {
-        providers.add({
-          info: { ...provider.info, integrationID: Integration.ID.make(provider.info.id) },
-          models: provider.models,
-        })
-      }
-    })
-    const apply = (data: readonly ModelsDev.Snapshot[]) => {
-      const latest = snapshots(data)
-      if (latest === loaded.data) return Effect.void
-      loaded.data = latest
-      return ctx.integration.reload().pipe(Effect.andThen(ctx.provider.reload()))
-    }
-    yield* bus.subscribe(ModelsDev.Event.Refreshed).pipe(
-      Stream.runForEach(() => get.pipe(Effect.flatMap(apply))),
-      Effect.forkScoped({ startImmediately: true }),
-    )
-    yield* flags.changes().pipe(
-      Stream.filter((keys) => keys.has("model_speeds") || keys.has("model_promotions")),
-      Stream.runForEach(() => get.pipe(Effect.flatMap(apply))),
-      Effect.forkScoped({ startImmediately: true }),
-    )
-    // A refresh that landed between the initial read and the subscription above published
-    // Refreshed to nobody here. On a cold cache that read served the bundled snapshot, so
-    // re-read now instead of waiting for the next TTL refresh.
-    yield* get.pipe(Effect.flatMap(apply))
-  }),
-})
+      yield* bus.subscribe(ModelsDev.Event.Refreshed).pipe(
+        Stream.runForEach(() => get.pipe(Effect.flatMap(apply))),
+        Effect.forkScoped({ startImmediately: true }),
+      )
+      yield* flags.changes().pipe(
+        Stream.filter((keys) => keys.has("model_speeds") || keys.has("model_promotions")),
+        Stream.runForEach(() => get.pipe(Effect.flatMap(apply))),
+        Effect.forkScoped({ startImmediately: true }),
+      )
+      // A refresh that landed between the initial read and the subscription above published
+      // Refreshed to nobody here. On a cold cache that read served the bundled snapshot, so
+      // re-read now instead of waiting for the next TTL refresh.
+      yield* get.pipe(Effect.flatMap(apply))
+    }),
+  })
+
+export const ModelsDevPlugin = make({ offer: "configured" })
+
+function offers(offer: "configured" | "all", entries: readonly Entry[]) {
+  if (offer === "all") return () => true
+  const ids = configuredIDs(entries)
+  return (id: string) => ids.has(id)
+}
+
+function configuredIDs(entries: readonly Entry[]) {
+  return new Set(
+    entries
+      .filter((entry): entry is Document => entry.type === "document")
+      .flatMap((entry) => Object.keys(entry.info.providers ?? {})),
+  )
+}
 
 const prepared = new WeakMap<readonly ModelsDev.Snapshot[], readonly ModelsDev.Snapshot[]>()
 

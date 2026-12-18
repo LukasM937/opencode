@@ -247,8 +247,8 @@ describe("BifrostPlugin", () => {
     ),
   )
 
-  it.effect("is registered", () =>
-    Effect.sync(() => expect(ProviderPlugins.map((item) => item.id)).toContain("opencode.provider.bifrost")),
+  it.effect("is not built in, since it is a hosted provider", () =>
+    Effect.sync(() => expect(ProviderPlugins.map((item) => item.id)).not.toContain("opencode.provider.bifrost")),
   )
 
   it.effect("offers a virtual key method that asks for the gateway URL", () =>

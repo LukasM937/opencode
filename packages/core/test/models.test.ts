@@ -1457,6 +1457,7 @@ describe("ModelsDev Service", () => {
       yield* kv.set(metaKey, { updatedAt: Date.now(), digest, version: "unknown", etag: "old" })
       const state = yield* Ref.make<MockState>({ ...initialState, etag: "new" })
       const layer = AppNodeBuilder.build(LayerNode.group([ModelsDev.node, Bus.node]), [
+        ModelsDev.node.replace(ModelsDev.configured({ fetch: true })),
         KV.node.replace(Layer.succeed(KV.Service, kv)),
         LayerNodePlatform.httpClient.replace(Layer.succeed(HttpClient.HttpClient, makeMockClient(state))),
       ])
@@ -1473,6 +1474,18 @@ describe("ModelsDev Service", () => {
       expect((yield* Ref.get(state)).calls.map((call) => call.ifNoneMatch)).toEqual([undefined])
       expect(yield* kv.get(cacheKey)).toMatchObject({ digest, base: expect.any(String) })
       expect(yield* kv.get(metaKey)).toMatchObject({ digest, etag: "new" })
+    }).pipe(Effect.provide(LayerNode.compile(LayerNode.group([KV.node, Database.node])))),
+  )
+
+  it.live("serves the bundled catalog without fetching unless asked to", () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(initialState)
+      const layer = AppNodeBuilder.build(LayerNode.group([ModelsDev.node, Bus.node]), [
+        LayerNodePlatform.httpClient.replace(Layer.succeed(HttpClient.HttpClient, makeMockClient(state))),
+      ])
+      const models = yield* ModelsDev.Service.use((service) => service.get()).pipe(Effect.provide(layer))
+      expect(models.length).toBeGreaterThan(1)
+      expect((yield* Ref.get(state)).calls).toEqual([])
     }).pipe(Effect.provide(LayerNode.compile(LayerNode.group([KV.node, Database.node])))),
   )
 

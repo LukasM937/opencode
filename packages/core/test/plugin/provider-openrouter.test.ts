@@ -90,8 +90,8 @@ const discovery = Effect.gen(function* () {
 })
 
 describe("OpenRouterPlugin", () => {
-  test("is registered so legacy OpenRouter behavior can be applied", () => {
-    expect(ProviderPlugins.map((item) => item.id)).toContain("opencode.provider.openrouter")
+  test("is not built in, since it is a hosted provider", () => {
+    expect(ProviderPlugins.map((item) => item.id)).not.toContain("opencode.provider.openrouter")
   })
 
   it.effect("applies legacy referer headers only to openrouter", () =>

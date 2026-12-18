@@ -89,4 +89,21 @@ export const make = createLocalProviderPlugin({
   }),
 })
 
-export const OllamaPlugin = make()
+// Follows Ollama's own reading of OLLAMA_HOST: a bare host or host:port is http, and the port defaults to 11434
+// unless the scheme is given. A bind-all address is where the server listens, so the client dials loopback.
+export function origin(value: string | undefined) {
+  const trimmed = value?.trim()
+  if (!trimmed) return undefined
+  const [scheme, rest] = trimmed.includes("://") ? trimmed.split("://", 2) : ["http", trimmed]
+  const port = !trimmed.includes("://") ? "11434" : scheme === "https" ? "443" : "80"
+  const slash = rest.indexOf("/")
+  const hostport = slash === -1 ? rest : rest.slice(0, slash)
+  const path = slash === -1 ? "" : rest.slice(slash)
+  const parsed = /^(\[[^\]]+\]|[^:]+):(\d+)$/.exec(hostport)
+  const host = (parsed?.[1] ?? hostport) || "127.0.0.1"
+  const target = ["0.0.0.0", "[::]", "::"].includes(host) ? "127.0.0.1" : host
+  const url = `${scheme}://${target.includes(":") && !target.startsWith("[") ? `[${target}]` : target}:${parsed?.[2] ?? port}${path}`
+  return URL.canParse(url) ? url : undefined
+}
+
+export const OllamaPlugin = make(origin(process.env.OLLAMA_HOST))

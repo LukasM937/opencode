@@ -74,7 +74,7 @@ const verify = async (proof: string | null) => {
 it.effect("registers Sign in with Google (AI Ultra)", () =>
   Effect.gen(function* () {
     const test = yield* fixture
-    expect(ProviderPlugins).toContain(GoogleAIPlanPlugin)
+    expect(ProviderPlugins).not.toContain(GoogleAIPlanPlugin)
     const integration = yield* test.integrations.get(integrationID)
     expect(integration?.name).toBe("Google AI Ultra plan")
     expect(integration?.methods).toContainEqual({

@@ -195,8 +195,8 @@ describe("KongPlugin", () => {
     ),
   )
 
-  it.effect("is registered", () =>
-    Effect.sync(() => expect(ProviderPlugins.map((item) => item.id)).toContain("opencode.provider.kong")),
+  it.effect("is not built in, since it is a hosted provider", () =>
+    Effect.sync(() => expect(ProviderPlugins.map((item) => item.id)).not.toContain("opencode.provider.kong")),
   )
 
   it.effect("asks only for the route URL and the key, and only for the key when something sets the route", () =>
